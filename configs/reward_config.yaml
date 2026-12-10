@@ -1,19 +1,44 @@
 model:
-  name: "./outputs/sft"         # start from SFT checkpoint, not base Mistral
+  name: "./outputs/sft-merged"
   torch_dtype: "float16"
   load_in_4bit: true
 
+lora:
+  r: 8
+  alpha: 16
+  dropout: 0.05
+  target_modules:
+    - "q_proj"
+    - "v_proj"
+  task_type: "SEQ_CLS"
+  modules_to_save:
+    - "score"
+
 training:
   dataset: "Anthropic/hh-rlhf"
-  max_seq_length: 512
-  num_epochs: 1                 # reward models overfit quickly, 1 epoch is enough
+  data_dir: "helpful-base"
+  max_length: 512
+  num_epochs: 1
+  val_fraction: 0.1
   per_device_train_batch_size: 2
+  per_device_eval_batch_size: 2
   gradient_accumulation_steps: 4
-  learning_rate: 1e-5           # lower LR than SFT, reward model is sensitive
+  learning_rate: 2.0e-5
   warmup_ratio: 0.03
+  optim: "paged_adamw_8bit"
   output_dir: "./outputs/reward"
   logging_steps: 10
-  save_steps: 100
+  eval_steps: 50
+  save_steps: 50
+  seed: 42
+
+sanity:
+  split_dir: "data/splits"
+  base_model: "mistralai/Mistral-7B-v0.1"
+  reward_adapter: "./outputs/reward"
+  output_path: "eval/results/sanity/scores.jsonl"
+  max_new_tokens: 256
+  max_prompt_length: 256
 
 wandb:
   project: "hr-llm-alignment"

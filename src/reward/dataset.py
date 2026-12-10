@@ -1,76 +1,57 @@
-"""
-Reward Model dataset.
-Loads HH-RLHF preference pairs (chosen vs rejected) filtered to HR conversations.
-Each example has a chosen response and a rejected response for the same prompt.
-"""
+"""Helpful-base HH-RLHF pairs, in the same Human/Assistant text SFT uses."""
 
-from datasets import load_dataset, concatenate_datasets
+import hashlib
 
-HR_PHRASES = [
-    "job interview", "hiring manager", "job offer", "job description",
-    "performance review", "annual review", "salary negotiation",
-    "human resources", "hr department", "hr policy",
-    "recruitment", "recruiter", "job application",
-    "employee benefits", "health insurance", "401k", "paid leave",
-    "maternity leave", "paternity leave", "sick leave",
-    "wrongful termination", "layoff", "severance",
-    "workplace harassment", "sexual harassment", "hostile work environment",
-    "onboarding", "offboarding", "background check",
-    "labor law", "employment law", "workers compensation",
-    "remote work policy", "work from home policy",
-    "staffing agency", "contractor vs employee",
-    "non-compete", "non disclosure agreement",
-    "overtime pay", "minimum wage", "equal pay",
-]
+from datasets import load_dataset
+
+from src.formatting import uses_hr_template
 
 
-def is_hr_relevant(example: dict) -> bool:
-    text = example["chosen"].lower()
-    return any(phrase in text for phrase in HR_PHRASES)
+def pair_key(chosen: str, rejected: str) -> str:
+    return hashlib.sha256(f"{chosen}\n---\n{rejected}".encode()).hexdigest()
 
 
-def format_for_reward(example: dict) -> dict:
+def load_helpful_base() -> tuple[list[dict], dict]:
+    """Load helpful-base and keep the original chosen/rejected strings.
+
+    Those strings are already Human/Assistant dialogues, which is the SFT template.
+    Rows are sorted by a hash so the later 10% holdout does not depend on Hub order.
     """
-    Reward model needs both chosen and rejected text.
-    We keep them as separate fields — the trainer handles the pair.
-    """
-    return {
-        "chosen": example["chosen"],
-        "rejected": example["rejected"],
+    dataset = load_dataset("Anthropic/hh-rlhf", data_dir="helpful-base", split="train")
+    rows = []
+    template_hits = 0
+    for example in dataset:
+        chosen = example["chosen"]
+        rejected = example["rejected"]
+        if uses_hr_template(chosen) and uses_hr_template(rejected):
+            template_hits += 1
+        rows.append(
+            {
+                "chosen": chosen,
+                "rejected": rejected,
+                "key": pair_key(chosen, rejected),
+            }
+        )
+    rows.sort(key=lambda row: row["key"])
+    stats = {
+        "n_raw": len(rows),
+        "n_with_hr_template": template_hits,
+        "n_other_template": len(rows) - template_hits,
     }
-
-
-def load_hr_reward_dataset(cfg: dict):
-    """
-    Load HH-RLHF filtered to HR conversations.
-    Returns dataset with 'chosen' and 'rejected' columns.
-    """
-    print("Loading HH-RLHF for reward model training...")
-    dataset = load_dataset("Anthropic/hh-rlhf", split="train")
-    print(f"Full dataset size: {len(dataset)}")
-
-    print("Filtering to HR conversations...")
-    hr_dataset = dataset.filter(is_hr_relevant)
-    print(f"HR subset size: {len(hr_dataset)}")
-
-    hr_dataset = hr_dataset.map(
-        format_for_reward,
-        remove_columns=[c for c in hr_dataset.column_names
-                       if c not in ["chosen", "rejected"]]
+    print(
+        f"helpful-base rows={stats['n_raw']} "
+        f"already_in_sft_template={stats['n_with_hr_template']} "
+        f"other_format={stats['n_other_template']}"
     )
-
-    hr_dataset = hr_dataset.shuffle(seed=42)
-    print(f"Reward training examples: {len(hr_dataset)}")
-    return hr_dataset
+    return rows, stats
 
 
-if __name__ == "__main__":
-    import yaml
-    with open("configs/reward_config.yaml") as f:
-        cfg = yaml.safe_load(f)
+def encode_pair(tokenizer, chosen: str, rejected: str) -> dict:
+    def encode(text: str) -> list[int]:
+        ids = tokenizer(text, add_special_tokens=True, truncation=False)["input_ids"]
+        eos_id = tokenizer.eos_token_id
+        if eos_id is not None and (not ids or ids[-1] != eos_id):
+            ids = list(ids) + [eos_id]
+        return list(ids)
 
-    dataset = load_hr_reward_dataset(cfg)
-    print("\n=== Sample chosen response ===")
-    print(dataset[0]["chosen"][:300])
-    print("\n=== Sample rejected response ===")
-    print(dataset[0]["rejected"][:300])
+    return {"chosen_ids": encode(chosen), "rejected_ids": encode(rejected)}
