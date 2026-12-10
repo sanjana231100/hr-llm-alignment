@@ -1,91 +1,51 @@
-"""
-HR dataset for SFT phase.
-Combines three public HR datasets for a clean, domain-specific training set.
-  1. syncora/hr-policies-qa-dataset — HR policy Q&A (644 examples)
-  2. strova-ai/hr-policies-qa-dataset — HR compliance Q&A (duplicate source, different curation)
-  3. Pradeep016/career-guidance-qa-dataset — career and workforce guidance Q&A
-"""
+"""Tokenize the HR train and validation splits with a completion mask."""
 
-from datasets import load_dataset, concatenate_datasets
+from datasets import Dataset
+
+from src.data.hr_rows import index_rows, take_split
+from src.formatting import ASSISTANT_MARK, format_dialogue, format_prompt
+from src.sft.masking import keep_trainable, prepare_completion_example
 
 
-def format_syncora(example: dict) -> dict:
-    user_msg = example.get("user", "")
-    assistant_msg = example.get("assistant", "")
-    text = f"\n\nHuman: {user_msg}\n\nAssistant: {assistant_msg}"
-    return {"text": text}
+def tokenize_rows(rows: list[dict], tokenizer, max_length: int) -> tuple[Dataset, int]:
+    template_ids = tokenizer(ASSISTANT_MARK, add_special_tokens=False, truncation=False)["input_ids"]
+    encoded = []
+    for row in rows:
+        prompt = format_prompt(row["user"])
+        full = format_dialogue(row["user"], row["assistant"])
+        input_ids = tokenizer(full, add_special_tokens=True, truncation=False)["input_ids"]
+        prompt_ids = tokenizer(prompt, add_special_tokens=True, truncation=False)["input_ids"]
+        example = prepare_completion_example(
+            input_ids,
+            template_ids,
+            prompt_ids,
+            max_length,
+            tokenizer.eos_token_id,
+        )
+        example["id"] = row["id"]
+        encoded.append(example)
+    trainable, dropped = keep_trainable(encoded)
+    dataset = Dataset.from_list(
+        [
+            {"input_ids": example["input_ids"], "completion_mask": example["completion_mask"]}
+            for example in trainable
+        ]
+    )
+    return dataset, dropped
 
 
-def format_career_guidance(example: dict) -> dict:
-    question = example.get("question", "")
-    answer = example.get("answer", "")
-    text = f"\n\nHuman: {question}\n\nAssistant: {answer}"
-    return {"text": text}
-
-
-def load_syncora_dataset():
-    print("Loading syncora HR policies dataset...")
-    dataset = load_dataset("syncora/hr-policies-qa-dataset", split="train")
-    print(f"Syncora size: {len(dataset)}")
-    dataset = dataset.map(format_syncora, remove_columns=dataset.column_names)
-    return dataset
-
-
-def load_strova_dataset():
-    print("Loading strova HR policies dataset...")
-    dataset = load_dataset("strova-ai/hr-policies-qa-dataset", split="train")
-    print(f"Strova size: {len(dataset)}")
-    dataset = dataset.map(format_syncora, remove_columns=dataset.column_names)
-    return dataset
-
-
-def load_career_dataset():
-    print("Loading career guidance dataset...")
-    dataset = load_dataset("Pradeep016/career-guidance-qa-dataset", split="train")
-    print(f"Career guidance size: {len(dataset)}")
-    dataset = dataset.map(format_career_guidance, remove_columns=dataset.column_names)
-    return dataset
-
-
-def load_hr_sft_dataset(cfg: dict):
-    """
-    Combine all three HR datasets into final SFT training set.
-    """
-    datasets = []
-
-    try:
-        datasets.append(load_syncora_dataset())
-    except Exception as e:
-        print(f"Syncora dataset failed: {e}")
-
-    try:
-        datasets.append(load_strova_dataset())
-    except Exception as e:
-        print(f"Strova dataset failed: {e}")
-
-    try:
-        datasets.append(load_career_dataset())
-    except Exception as e:
-        print(f"Career guidance dataset failed: {e}")
-
-    combined = concatenate_datasets(datasets)
-    combined = combined.shuffle(seed=42)
-
-    print(f"\nCombined dataset size: {len(combined)}")
-
-    if cfg["training"]["max_samples"] and len(combined) > cfg["training"]["max_samples"]:
-        combined = combined.select(range(cfg["training"]["max_samples"]))
-        print(f"Capped to {len(combined)} samples")
-
-    return combined
-
-
-if __name__ == "__main__":
-    import yaml
-    with open("configs/sft_config.yaml") as f:
-        cfg = yaml.safe_load(f)
-
-    dataset = load_hr_sft_dataset(cfg)
-    print("\n=== Sample HR conversation ===")
-    print(dataset[0]["text"][:600])
-    print(f"\n=== Total samples: {len(dataset)} ===")
+def load_sft_datasets(tokenizer, split_dir: str, max_length: int) -> tuple[Dataset, Dataset, dict]:
+    by_id = index_rows()
+    train_rows = take_split(by_id, "train", split_dir)
+    val_rows = take_split(by_id, "val", split_dir)
+    train_dataset, train_dropped = tokenize_rows(train_rows, tokenizer, max_length)
+    val_dataset, val_dropped = tokenize_rows(val_rows, tokenizer, max_length)
+    stats = {
+        "train_rows": len(train_rows),
+        "val_rows": len(val_rows),
+        "train_dropped_no_completion": train_dropped,
+        "val_dropped_no_completion": val_dropped,
+        "train_kept": len(train_dataset),
+        "val_kept": len(val_dataset),
+    }
+    return train_dataset, val_dataset, stats

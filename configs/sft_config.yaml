@@ -14,18 +14,35 @@ lora:
     - "o_proj"
 
 training:
-  dataset: "syncora/hr-policies-qa-dataset"
-  max_samples: null
-  max_seq_length: 512
+  max_length: 512
   num_epochs: 3
   per_device_train_batch_size: 2
+  per_device_eval_batch_size: 2
   gradient_accumulation_steps: 8
-  learning_rate: 2e-4
+  learning_rate: 2.0e-4
   warmup_ratio: 0.03
   lr_scheduler: "cosine"
+  optim: "paged_adamw_8bit"
   output_dir: "./outputs/sft"
   logging_steps: 10
-  save_steps: 200
+  eval_steps: 100
+  save_steps: 100
+  seed: 42
+
+splits:
+  dir: "data/splits"
+
+hub:
+  push_to_hub: false
+  hub_model_id: "sanjana231100/hr-sft-mistral-7b"
+  hub_strategy: "every_save"
+
+merge:
+  base_model: "mistralai/Mistral-7B-v0.1"
+  adapter_path: "./outputs/sft"
+  output_dir: "./outputs/sft-merged"
+  push_to_hub: false
+  hub_model_id: "sanjana231100/hr-sft-mistral-7b-merged"
 
 wandb:
   project: "hr-llm-alignment"
