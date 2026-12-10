@@ -1,0 +1,34 @@
+{
+  "id_sha256": "82f89c53f7062245134e1ef02d37f53a91511154bb7e5cb319d76a55f7f7c1fb",
+  "n_test": 201,
+  "n_total": 2908,
+  "n_train": 2435,
+  "n_unique": 2264,
+  "n_val": 272,
+  "seed": 42,
+  "sources": [
+    {
+      "empty_rows": 0,
+      "hub": "syncora/hr-policies-qa-dataset",
+      "name": "syncora",
+      "rows": 644,
+      "status": "loaded"
+    },
+    {
+      "empty_rows": 0,
+      "hub": "strova-ai/hr-policies-qa-dataset",
+      "name": "strova",
+      "rows": 644,
+      "status": "loaded"
+    },
+    {
+      "empty_rows": 0,
+      "hub": "Pradeep016/career-guidance-qa-dataset",
+      "name": "career",
+      "rows": 1620,
+      "status": "loaded"
+    }
+  ],
+  "test_size": 200,
+  "val_fraction": 0.1
+}

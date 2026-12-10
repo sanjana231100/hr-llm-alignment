@@ -9,6 +9,11 @@ outputs/
 data/*.jsonl
 data/*.parquet
 data/*.npz
+data/raw/
+data/pairs/
+
+# Eval outputs
+eval/results/
 
 # Python
 __pycache__/
