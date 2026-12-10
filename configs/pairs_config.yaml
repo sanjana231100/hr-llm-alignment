@@ -1,0 +1,14 @@
+sft_model: "./outputs/sft-merged"
+reward_model: "./outputs/reward"
+split_dir: "data/splits"
+output_path: "data/pairs/preferences.jsonl"
+mode: "rm"
+num_samples: 4
+temperature: 0.8
+batch_size: 2
+score_batch_size: 4
+margin_threshold: 0.0
+max_new_tokens: 256
+max_prompt_length: 256
+max_length: 512
+seed: 42
