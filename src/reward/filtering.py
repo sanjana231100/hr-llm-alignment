@@ -34,3 +34,13 @@ def filter_tokenized_pairs(pairs: list[dict], max_length: int) -> tuple[list[dic
         kept.append(updated)
     stats["n_kept"] = len(kept)
     return kept, stats
+
+
+def cap_sorted_pairs(pairs: list, max_pairs: int | None) -> list:
+    """Keep a prefix of `pairs`. The caller passes them already sorted by hash."""
+    if max_pairs is None:
+        return list(pairs)
+    limit = int(max_pairs)
+    if limit < 1:
+        raise ValueError("max_pairs must be at least 1")
+    return list(pairs[:limit])

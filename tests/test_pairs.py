@@ -1,7 +1,7 @@
 import pytest
 
 from src.pairs.select import check_num_samples, reference_fallback, select_best_worst
-from src.reward.filtering import filter_tokenized_pairs, left_truncate
+from src.reward.filtering import cap_sorted_pairs, filter_tokenized_pairs, left_truncate
 from src.reward.metrics import pairwise_accuracy
 
 
@@ -71,6 +71,23 @@ def test_num_samples_bounds():
         check_num_samples(1)
     with pytest.raises(ValueError):
         check_num_samples(5)
+
+
+def test_cap_keeps_the_hash_sorted_prefix():
+    ordered = sorted(
+        [{"key": key} for key in ["b", "a", "d", "c"]],
+        key=lambda row: row["key"],
+    )
+    assert [row["key"] for row in cap_sorted_pairs(ordered, 2)] == ["a", "b"]
+    again = sorted(
+        [{"key": key} for key in ["d", "c", "b", "a"]],
+        key=lambda row: row["key"],
+    )
+    assert [row["key"] for row in cap_sorted_pairs(again, 2)] == ["a", "b"]
+    assert cap_sorted_pairs(ordered, None) == ordered
+    assert len(cap_sorted_pairs(ordered, 10)) == 4
+    with pytest.raises(ValueError):
+        cap_sorted_pairs(ordered, 0)
 
 
 def test_pairwise_accuracy_ignores_ties():

@@ -28,8 +28,9 @@ training:
   optim: "paged_adamw_8bit"
   output_dir: "./outputs/reward"
   logging_steps: 10
-  eval_steps: 50
-  save_steps: 50
+  eval_steps: 100
+  save_steps: 100
+  max_pairs: 6000
   seed: 42
 
 sanity:

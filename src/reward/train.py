@@ -13,7 +13,7 @@ from src.config import load_config
 from src.data.split import train_val_split
 from src.model_setup import bnb_4bit_config, set_pad_token
 from src.reward.dataset import encode_pair, load_helpful_base
-from src.reward.filtering import filter_tokenized_pairs
+from src.reward.filtering import cap_sorted_pairs, filter_tokenized_pairs
 from src.tracking import finish_run, report_to, start_run
 
 
@@ -105,6 +105,12 @@ def main() -> None:
     filter_stats["n_duplicate_text"] = filter_stats["n_kept"] - len(deduped)
     filter_stats["n_kept"] = len(deduped)
     kept = deduped
+    max_pairs = train_cfg.get("max_pairs")
+    if max_pairs:
+        before = len(kept)
+        kept = cap_sorted_pairs(kept, int(max_pairs))
+        filter_stats["n_capped"] = len(kept)
+        print(f"capped reward pairs {before} -> {len(kept)}")
     print(
         f"left-truncated pairs longer than {max_length}: {filter_stats['n_truncated']}"
     )
