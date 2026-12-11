@@ -1,4 +1,4 @@
-from eval.winrate import aggregate, decide, parse_ab
+from eval.winrate import aggregate, compare_pair, comparison_table, decide, parse_ab, summarize_pair
 
 
 def test_parse_ab():
@@ -35,3 +35,27 @@ def test_all_ties_have_no_win_rate():
     summary = aggregate(["tie", "tie"])
     assert summary["win_rate"] is None
     assert summary["n"] == 2
+
+
+def test_x_versus_y_counts_x_when_both_orders_pick_x():
+    # First call places X in slot A. Second call places X in slot B.
+    # Both orders prefer X: the letters are A, then B.
+    assert compare_pair("sft", "base", "A", "B") == "sft"
+    assert compare_pair("sft", "base", "B", "A") == "base"
+    assert compare_pair("dpo", "base", "A", "B") == "dpo"
+    summary = summarize_pair(
+        [compare_pair("sft", "base", "A", "B"), compare_pair("sft", "base", "B", "A"), "tie"],
+        "sft",
+        "base",
+    )
+    assert summary["left_wins"] == 1
+    assert summary["right_wins"] == 1
+    rows = comparison_table(
+        "sft",
+        "base",
+        [compare_pair("sft", "base", "A", "B")],
+    )
+    values = {metric: value for metric, label, value in rows}
+    assert values["sft_wins"] == 1
+    assert values["base_wins"] == 0
+    assert rows[0][1] == "sft_vs_base"

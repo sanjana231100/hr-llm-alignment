@@ -1,5 +1,6 @@
-"""Independent judge for DPO vs SFT. This module never loads the reward model."""
+"""Independent judge. This module never loads the reward model."""
 
+import gc
 import json
 import urllib.request
 from pathlib import Path
@@ -34,18 +35,42 @@ def assert_not_reward_model(judge_name: str, reward_adapter: str | None) -> None
         raise SystemExit("the judge must not be this project's reward model")
 
 
+def free_cuda() -> None:
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+        torch.cuda.synchronize()
+
+
+def log_free_gpu(prefix: str) -> None:
+    if not torch.cuda.is_available():
+        print(f"{prefix}: no cuda device", flush=True)
+        return
+    for index in range(torch.cuda.device_count()):
+        free, total = torch.cuda.mem_get_info(index)
+        print(
+            f"{prefix}: gpu {index} free {free / 2**30:.2f} GiB of {total / 2**30:.2f} GiB",
+            flush=True,
+        )
+
+
 class HuggingFaceJudge:
-    def __init__(self, model_name: str, batch_size: int = 4):
+    def __init__(self, model_name: str, batch_size: int = 8):
         self.batch_size = batch_size
         self.tokenizer = AutoTokenizer.from_pretrained(model_name)
         set_pad_token(self.tokenizer)
         self.tokenizer.padding_side = "left"
-        self.model = AutoModelForCausalLM.from_pretrained(
-            model_name,
-            quantization_config=bnb_4bit_config(),
-            device_map="auto",
-            torch_dtype=torch.float16,
-        )
+        free_cuda()
+        log_free_gpu("before judge load")
+        load_kwargs = {
+            "quantization_config": bnb_4bit_config(),
+            "device_map": "auto",
+            "torch_dtype": torch.float16,
+        }
+        if torch.cuda.is_available():
+            load_kwargs["max_memory"] = {index: "10GiB" for index in range(torch.cuda.device_count())}
+        self.model = AutoModelForCausalLM.from_pretrained(model_name, **load_kwargs)
+        print("judge device map:", getattr(self.model, "hf_device_map", None), flush=True)
         set_pad_token(self.tokenizer, self.model)
         self.model.eval()
 
