@@ -1,0 +1,22 @@
+split_dir: "data/splits"
+output_dir: "eval/results"
+run_name: null
+max_new_tokens: 256
+max_prompt_length: 256
+max_length: 512
+batch_size: 16
+reward_adapter: "./outputs/reward"
+models:
+  base: "mistralai/Mistral-7B-v0.1"
+  sft: "./outputs/sft-merged"
+  dpo_base: "./outputs/sft-merged"
+  dpo_adapter: "./outputs/dpo"
+comparisons:
+  - ["dpo", "sft"]
+  - ["sft", "base"]
+  - ["dpo", "base"]
+judge:
+  backend: "hf"
+  model: "Qwen/Qwen2.5-7B-Instruct"
+  batch_size: 8
+  api_base:
