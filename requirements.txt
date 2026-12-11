@@ -1,5 +1,7 @@
-# Kaggle Python 3.10 or 3.11, T4 or P100. Training is fp16. These GPUs do not run bf16.
+# Kaggle Python 3.13, T4 or P100. Training is fp16. These GPUs do not run bf16.
 # TRL 0.24.0 still installs on 3.10. The 1.x line requires 3.11 and casts QLoRA adapters to bf16.
+# numpy and protobuf are not pinned. A protobuf 5 pin breaks the TensorFlow
+# build already on the Kaggle image, which transformers imports.
 torch==2.6.0
 transformers==4.57.6
 tokenizers==0.22.1
@@ -16,13 +18,11 @@ pandas==2.2.3
 dill==0.3.8
 multiprocess==0.70.16
 xxhash==3.5.0
-numpy==1.26.4
 scipy==1.14.1
 pyyaml==6.0.2
 jinja2==3.1.6
 requests==2.32.3
 tqdm==4.67.1
-protobuf==5.29.5
 wandb==0.21.0
 rouge-score==0.1.2
 bert-score==0.3.13
