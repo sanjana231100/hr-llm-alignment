@@ -26,7 +26,7 @@ def generate_continuations(
     do_sample: bool,
     temperature: float | None = None,
     num_return_sequences: int = 1,
-    batch_size: int = 2,
+    batch_size: int = 16,
 ) -> list[list[str]]:
     """Return `num_return_sequences` continuations for each prompt, prompt text removed."""
     model.eval()

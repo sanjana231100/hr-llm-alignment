@@ -70,7 +70,7 @@ def sample_completions(model, tokenizer, prompts: list[str], cfg: dict, num_samp
             do_sample=True,
             temperature=temperature,
             num_return_sequences=1,
-            batch_size=int(cfg.get("batch_size", 2)),
+            batch_size=int(cfg.get("batch_size", 16)),
         )
         for index, samples in enumerate(batch):
             collected[index].extend(samples)
