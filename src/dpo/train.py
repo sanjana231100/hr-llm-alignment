@@ -1,110 +1,82 @@
-"""
-Phase 3: Direct Preference Optimization (DPO)
-Fine-tunes the SFT model to prefer chosen responses over rejected ones.
-Uses DPOTrainer from TRL — no RL loop, closed-form objective.
-Beta controls KL penalty: higher = stay closer to SFT reference.
-"""
+"""DPO from the merged SFT model. The reference is the same model with the new LoRA off."""
 
-import yaml
-import os
-import wandb
 import torch
-from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
-from peft import LoraConfig, TaskType, prepare_model_for_kbit_training, get_peft_model
-from trl import DPOTrainer, DPOConfig
+from peft import LoraConfig, TaskType
+from transformers import AutoModelForCausalLM, AutoTokenizer
+from trl import DPOConfig, DPOTrainer
+
+from src.config import load_config
 from src.dpo.dataset import load_hr_dpo_dataset
+from src.model_setup import bnb_4bit_config, set_pad_token
+from src.tracking import finish_run, report_to, start_run
 
 
-def load_config(path: str) -> dict:
-    with open(path) as f:
-        return yaml.safe_load(f)
-
-
-def main():
+def main() -> None:
     cfg = load_config("configs/dpo_config.yaml")
+    start_run(cfg)
+    train_cfg = cfg["training"]
+    model_name = cfg["model"]["name"]
 
-    os.environ["WANDB_API_KEY"] = os.getenv("WANDB_API_KEY", "")
-    os.environ["ACCELERATE_MIXED_PRECISION"] = "no"
+    tokenizer = AutoTokenizer.from_pretrained(model_name)
+    set_pad_token(tokenizer)
+    tokenizer.padding_side = "left"
 
-    wandb.init(
-        project=cfg["wandb"]["project"],
-        name=cfg["wandb"]["run_name"],
-        tags=cfg["wandb"]["tags"],
-        config=cfg,
+    print(f"loading merged SFT weights in 4-bit from {model_name}")
+    model = AutoModelForCausalLM.from_pretrained(
+        model_name,
+        quantization_config=bnb_4bit_config(),
+        device_map="auto",
+        torch_dtype=torch.float16,
     )
+    model.config.use_cache = False
+    set_pad_token(tokenizer, model)
 
-    print("Loading tokenizer...")
-    tokenizer = AutoTokenizer.from_pretrained(cfg["model"]["name"])
-    tokenizer.pad_token = tokenizer.eos_token
-    tokenizer.pad_token_id = tokenizer.eos_token_id
-    tokenizer.padding_side = "left"  # DPO needs left padding
-
-    print("Loading dataset...")
-    dataset = load_hr_dpo_dataset(cfg["training"]["max_samples"])
-
-    bnb_config = BitsAndBytesConfig(
-        load_in_4bit=True,
-        bnb_4bit_quant_type="nf4",
-        bnb_4bit_compute_dtype=torch.float16,
-        bnb_4bit_use_double_quant=True,
-    )
-
+    lora_cfg = cfg["lora"]
     peft_config = LoraConfig(
         task_type=TaskType.CAUSAL_LM,
-        r=cfg["lora"]["r"],
-        lora_alpha=cfg["lora"]["alpha"],
-        lora_dropout=cfg["lora"]["dropout"],
-        target_modules=cfg["lora"]["target_modules"],
+        r=int(lora_cfg["r"]),
+        lora_alpha=int(lora_cfg["alpha"]),
+        lora_dropout=float(lora_cfg["dropout"]),
+        target_modules=list(lora_cfg["target_modules"]),
         bias="none",
     )
-
-    print("Loading model...")
-    model = AutoModelForCausalLM.from_pretrained(
-        cfg["model"]["name"],
-        quantization_config=bnb_config,
-        device_map="auto",
-    )
-    model = prepare_model_for_kbit_training(model)
-    model = get_peft_model(model, peft_config)
-    model.config.use_cache = False
-    model.print_trainable_parameters()
-
-    train_cfg = cfg["training"]
+    dataset = load_hr_dpo_dataset(train_cfg["pairs_path"])
     dpo_config = DPOConfig(
         output_dir=train_cfg["output_dir"],
-        num_train_epochs=train_cfg["num_epochs"],
-        per_device_train_batch_size=train_cfg["per_device_train_batch_size"],
-        gradient_accumulation_steps=train_cfg["gradient_accumulation_steps"],
-        learning_rate=train_cfg["learning_rate"],
-        beta=train_cfg["beta"],
-        warmup_steps=train_cfg["warmup_steps"],
-        logging_steps=train_cfg["logging_steps"],
-        save_steps=train_cfg["save_steps"],
-        report_to="wandb",
-        fp16=False,
+        num_train_epochs=float(train_cfg["num_epochs"]),
+        per_device_train_batch_size=int(train_cfg["per_device_train_batch_size"]),
+        gradient_accumulation_steps=int(train_cfg["gradient_accumulation_steps"]),
+        learning_rate=float(train_cfg["learning_rate"]),
+        beta=float(train_cfg["beta"]),
+        warmup_steps=int(train_cfg["warmup_steps"]),
+        max_length=int(train_cfg["max_length"]),
+        max_prompt_length=int(train_cfg["max_prompt_length"]),
+        max_completion_length=int(train_cfg["max_completion_length"]),
+        truncation_mode="keep_end",
+        logging_steps=int(train_cfg["logging_steps"]),
+        save_steps=int(train_cfg["save_steps"]),
+        save_strategy="steps",
+        fp16=True,
         bf16=False,
-        max_length=train_cfg["max_seq_length"],
-        max_prompt_length=train_cfg["max_prompt_length"],
-        remove_unused_columns=False,
-        run_name=cfg["wandb"]["run_name"],
+        gradient_checkpointing=True,
+        optim=train_cfg.get("optim", "paged_adamw_8bit"),
+        report_to=report_to(),
+        seed=int(train_cfg.get("seed", 42)),
+        run_name=(cfg.get("wandb") or {}).get("run_name"),
     )
-
     trainer = DPOTrainer(
         model=model,
+        ref_model=None,
         args=dpo_config,
         train_dataset=dataset,
         processing_class=tokenizer,
+        peft_config=peft_config,
     )
-
-    print("Starting DPO training...")
     trainer.train()
-
-    print("Saving DPO model...")
     trainer.save_model(train_cfg["output_dir"])
     tokenizer.save_pretrained(train_cfg["output_dir"])
-    print("DPO training complete.")
-
-    wandb.finish()
+    print(f"saved DPO adapter to {train_cfg['output_dir']}")
+    finish_run()
 
 
 if __name__ == "__main__":

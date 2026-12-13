@@ -9,6 +9,14 @@ outputs/
 data/*.jsonl
 data/*.parquet
 data/*.npz
+data/raw/
+data/pairs/
+
+# Eval outputs. The checked-in Kaggle metric file is the exception.
+eval/results/*
+!eval/results/kaggle-final/
+eval/results/kaggle-final/*
+!eval/results/kaggle-final/metrics.csv
 
 # Python
 __pycache__/
