@@ -1,0 +1,14 @@
+question_type,n,unique_questions,dpo_vs_sft_dpo_wins,dpo_vs_sft_sft_wins,dpo_vs_sft_ties,sft_vs_base_sft_wins,sft_vs_base_base_wins,sft_vs_base_ties,dpo_vs_base_dpo_wins,dpo_vs_base_base_wins,dpo_vs_base_ties,rouge_l_base,rouge_l_sft,rouge_l_dpo
+leave_time_off,14,7,9,1,4,2,4,8,2,1,11,0.111314,0.427125,0.378205
+performance,2,1,0,0,2,0,0,2,0,0,2,0.115044,0.282051,0.300000
+policy_compliance,76,38,28,5,43,18,22,36,23,13,40,0.140001,0.436992,0.421674
+career_pay,11,11,0,0,11,0,0,11,1,0,10,0.103684,0.675071,0.629697
+career_progression,18,18,9,0,9,6,3,9,5,2,11,0.130029,0.411088,0.409115
+career_entry_requirements,19,19,7,0,12,4,4,11,4,3,12,0.128362,0.484672,0.476558
+career_challenges,7,7,4,0,3,2,2,3,1,0,6,0.106661,0.350615,0.339462
+career_skills_tools,19,19,5,1,13,9,2,8,7,2,10,0.129630,0.403282,0.396908
+career_role,21,21,8,0,13,2,6,13,3,5,13,0.143882,0.475527,0.453625
+career_workplace,14,14,3,1,10,3,2,9,2,1,11,0.128922,0.411831,0.391128
+hr_policy_all,92,46,37,6,49,20,26,46,25,14,53,0.135093,0.432123,0.412414
+career_all,109,109,36,2,71,26,19,64,23,13,73,0.128036,0.457821,0.442796
+all,201,155,73,8,120,46,45,110,48,27,126,0.131266,0.446059,0.428889
