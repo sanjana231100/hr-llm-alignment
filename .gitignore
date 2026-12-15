@@ -12,11 +12,16 @@ data/*.npz
 data/raw/
 data/pairs/
 
-# Eval outputs. The checked-in Kaggle metric file is the exception.
+# Eval outputs. The checked-in Kaggle run is the exception.
 eval/results/*
 !eval/results/kaggle-final/
 eval/results/kaggle-final/*
 !eval/results/kaggle-final/metrics.csv
+!eval/results/kaggle-final/by_type.csv
+!eval/results/kaggle-final/generations.jsonl
+!eval/results/kaggle-final/judgments_dpo_vs_sft.jsonl
+!eval/results/kaggle-final/judgments_sft_vs_base.jsonl
+!eval/results/kaggle-final/judgments_dpo_vs_base.jsonl
 
 # Python
 __pycache__/
