@@ -1,61 +1,89 @@
 # HR LLM alignment
 
-QLoRA alignment of Mistral-7B for HR questions: supervised fine-tuning, a reward model, then DPO. The training scripts are meant for a free Kaggle T4 or P100. They use fp16.
+[![CI](https://github.com/sanjana231100/hr-llm-alignment/actions/workflows/ci.yml/badge.svg)](https://github.com/sanjana231100/hr-llm-alignment/actions/workflows/ci.yml)
 
-The stages, in order, are split, SFT, merge, reward model, sanity check, preference pairs, DPO, and held-out eval. Commands and which logs to watch are in [RUNBOOK.md](RUNBOOK.md). Dataset ids are in [data/README.md](data/README.md).
+QLoRA alignment of Mistral-7B (`mistralai/Mistral-7B-v0.1`) for HR and career questions: supervised fine-tuning, a reward model, then DPO. Trained on Kaggle GPUs.
 
-SFT trains on a fixed-seed train split and reports eval loss on a validation split. Prompt tokens are masked. The reward model starts from the merged SFT weights, with a trainable score head, on Anthropic helpful-base. DPO starts from that merged model with a new LoRA and uses the adapter-off weights as the reference. Eval writes generations and metrics for the base model, the merged SFT model, and DPO on the held-out prompts. The pairwise judge is a separate model, not the reward model.
-
-Adapters are produced by a GPU run and are not in this repo. `app/streamlit_app.py` loads Hub model ids and will not run until those weights are pushed. The held-out metrics from the Kaggle run are in `eval/results/kaggle-final/metrics.csv`.
+Adapters: [sanjana231100/hr-llm-mistral-sft](https://huggingface.co/sanjana231100/hr-llm-mistral-sft) and [sanjana231100/hr-llm-mistral-dpo](https://huggingface.co/sanjana231100/hr-llm-mistral-dpo). The SFT adapter loads on the base model. The DPO adapter was trained on the merged SFT weights.
 
 ## Results
 
-One run on Kaggle's free 2x T4 image, about 8 GPU hours. The held-out set is 201 test prompts. The base model is `mistralai/Mistral-7B-v0.1` with QLoRA.
+Held-out set of 201 prompts. The judge is Qwen2.5-7B-Instruct, run in both orders. A win counts only when both orders agree. Wins are for the first model named in the comparison. Full counts are in [`eval/results/kaggle-final/metrics.csv`](eval/results/kaggle-final/metrics.csv).
 
-**SFT.** 459 steps, 3 epochs. Train loss went from 1.25 to 0.25. Eval loss was best at 0.843 at step 100, then rose to 0.882, 0.932, and 1.057, so the run overfit after the first epoch. `load_best_model_at_end` kept the step 100 checkpoint.
+| Comparison | Wins | Losses | Ties |
+|---|---:|---:|---:|
+| DPO vs SFT | 73 | 8 | 120 |
+| SFT vs base | 46 | 45 | 110 |
+| DPO vs base | 48 | 27 | 126 |
 
-**Reward model.** LoRA sequence classification on the merged SFT model, Anthropic HH helpful-base, 5,400 train pairs and 600 val pairs, 1 epoch, 675 steps. Held-out pairwise accuracy went from 0.543 to 0.612. Eval loss went from 1.789 to 1.034. On the sanity check the reference answer scored above the base answer on 91.5% of the 201 test prompts.
+SFT vs base is 46–45 with 110 ties. The judge splits those two models almost evenly.
 
-**Pairs.** 2,435 pairs, one per train prompt, best against worst of 4 SFT samples scored by the reward model. Mean margin 2.34.
+The reward model’s pairwise accuracy went from 0.543 to 0.612 on 600 held-out Anthropic HH helpful-base validation pairs. It was trained on 5,400 pairs from that set. DPO was trained on a separate set of 2,435 HR preference pairs, one per train prompt. The 0.612 accuracy is the score on the 600 validation pairs.
 
-**DPO.** Started from the merged SFT model with the reference adapter off, 305 steps. Loss went from 0.693 to 0.652. Reward accuracy went from 0.46 to 0.60. Margin went from 0.0004 to 0.118.
-
-Held-out reference metrics:
+Reference metrics, rounded from `metrics.csv` (three decimals, perplexity to two). BERTScore uses the library baseline rescaling. Perplexity is on the reference answers only.
 
 | Model | ROUGE-L | BERTScore | Perplexity |
 |---|---:|---:|---:|
-| base | 0.131266 | 0.091446 | 3.620974 |
-| SFT | 0.446059 | 0.572214 | 2.402702 |
-| DPO | 0.428889 | 0.556836 | 2.462223 |
+| base | 0.131 | 0.091 | 3.62 |
+| SFT | 0.446 | 0.572 | 2.40 |
+| DPO | 0.429 | 0.557 | 2.46 |
 
-BERTScore uses the library baseline rescaling. Perplexity is on the reference answers only.
+On these reference metrics SFT is slightly ahead of DPO. The base model keeps writing after its answer: 188 of 201 outputs continue into further Human/Assistant turns and average 177 words, against about 30 for the references. The judge scored that full text. SFT and DPO average 26.6 and 32.4 words.
 
-The judge was Qwen2.5-7B-Instruct in 4-bit, run in both orders. A win counts only when both orders agree.
+## Pipeline
 
-| Comparison | Wins | Losses | Ties | Win rate of decided pairs |
-|---|---:|---:|---:|---:|
-| DPO vs SFT | 73 | 8 | 120 | 0.901235 |
-| SFT vs base | 46 | 45 | 110 | 0.505495 |
-| DPO vs base | 48 | 27 | 126 | 0.640000 |
+```
+split → SFT → merge → reward model → preference pairs → DPO → held-out eval
+```
 
-Limits of this run:
+1. **Split.** `python -m src.data.make_splits` writes `data/splits/`. The checked-in ids already match a run of that command (seed 42). Sources and counts are in [data/README.md](data/README.md) and `data/splits/manifest.json`.
+2. **SFT.** `python -m src.sft.train` trains QLoRA on the train split only. Prompt tokens are masked. Eval loss is on the validation split, and the saved adapter is the best of those evals.
+3. **Merge.** `python -m src.sft.merge` merges the adapter into the fp16 base.
+4. **Reward model.** `python -m src.reward.train` loads the merged SFT weights, adds a score head, and trains on Anthropic HH `helpful-base`. `python -m src.reward.sanity` then scores reference answers against base-model answers on the HR test prompts.
+5. **Preference pairs.** `python -m src.pairs.generate` draws 4 samples per train prompt from the merged SFT model and keeps best against worst by the reward model.
+6. **DPO.** `python -m src.dpo.train` starts from the merged SFT model with a new LoRA. The reference is that model with the adapter off.
+7. **Eval.** `python -m eval.run_eval` writes greedy generations for the base model, the merged SFT model, and DPO, then reference metrics and the pairwise judge. The judge is a separate model, not the reward model.
 
-- The judge has a strong position bias toward the second answer. Most ties are the two orders flipping.
-- The reward model is only about 61% accurate, so the DPO gains are modest. The reference metrics slightly favor SFT over DPO.
-- SFT and DPO wrote the same text on 21 prompts.
-- About 2,264 unique training dialogues, because the syncora and strova sources overlap.
+## How to reproduce
+
+The measured run used Kaggle’s free 2× T4 image, fp16, about 8 GPU hours. These GPUs do not run bf16. Install notes, Hub and W&B secrets, and which logs to watch are in [RUNBOOK.md](RUNBOOK.md).
+
+```bash
+pip install -r requirements.txt
+python -m src.data.make_splits
+python -m src.sft.train
+python -m src.sft.merge
+python -m src.reward.train
+python -m src.reward.sanity
+python -m src.pairs.generate
+python -m src.dpo.train
+python -m eval.run_eval
+```
+
+CPU checks that do not download Mistral-7B: `ruff check src eval tests` and `pytest`.
+
+To load the released adapters, pass the base model explicitly. The DPO adapter’s `base_model_name_or_path` is the local merge path `./outputs/sft-merged`.
+
+```python
+from transformers import AutoModelForCausalLM, AutoTokenizer
+from peft import PeftModel
+
+base_id = "mistralai/Mistral-7B-v0.1"
+base = AutoModelForCausalLM.from_pretrained(base_id, device_map="auto")
+tokenizer = AutoTokenizer.from_pretrained(base_id)
+
+sft = PeftModel.from_pretrained(base, "sanjana231100/hr-llm-mistral-sft")
+merged = sft.merge_and_unload()
+dpo = PeftModel.from_pretrained(merged, "sanjana231100/hr-llm-mistral-dpo")
+```
+
+Prompts use the same wrapper as training: `\n\nHuman: {question}\n\nAssistant:`.
 
 ## Results by question type
 
-The held-out set has 201 prompts. The data has no category field, so each prompt was sorted by its source and a few keyword rules on the question text:
+The data has no category field. `eval/by_type.py` assigns a type from the id prefix and the first keyword match. Career prompts (`career:` ids, 109) are checked for pay, progression, entry requirements, challenges, skills and tools, role, then workplace. HR policy prompts (`strova:` and `syncora:` ids, 92) are leave and time off, then performance, otherwise policy and compliance.
 
-- Prompts from the career guidance source (`career:` ids, 109 prompts) are split into pay, progression, entry requirements, skills and tools, role, workplace and challenges. The rules are checked in that order, and the first match wins. For example, a question with "salary" goes to pay, and one with "progress" or "trajectory" goes to progression.
-- Prompts from the two HR policy sources (`strova:` and `syncora:` ids, 92 prompts) go to leave and time off if they mention compensatory off, overtime, public holidays or work-life balance, to performance if they mention performance, and otherwise to policy and compliance.
-- No test prompt is about payroll, benefits or onboarding, so those types are not in the table.
-
-The two HR policy sources hold the same 46 dialogues. All 46 questions appear twice in the test set, once from each source, so the 201 prompts are 155 distinct questions. The outputs are the same for 40 of the 46 pairs, and the judge gave the same verdict on 43 or 44 of them depending on the comparison. The table counts all 201 rows, the same way the overall metrics do.
-
-Win, loss and tie counts come from the saved judge files. The SFT vs base labels were corrected after the run; `eval/results/kaggle-final/judgments_sft_vs_base.jsonl` stores that correction in `decision_corrected`. DPO vs base is in `eval/results/kaggle-final/judgments_dpo_vs_base.jsonl`, and DPO vs SFT is in `eval/results/kaggle-final/judgments_dpo_vs_sft.jsonl`. Each pair was judged in both orders, and a tie means the two orders disagreed. ROUGE-L was recomputed with the same settings as `eval/metrics.py` (rouge-score 0.1.2, stemmer on). The overall means match `eval/results/kaggle-final/metrics.csv` exactly. `python eval/by_type.py` rebuilds `eval/results/kaggle-final/by_type.csv` and checks both.
+Syncora and strova are the same 46 dialogues, each asked twice, so the 201 prompts are 155 distinct questions. On 40 of those 46 pairs the base, SFT, and DPO outputs match across the two copies. The table counts all 201 rows, the same way `metrics.csv` does. ROUGE-L is rounded from [`eval/results/kaggle-final/by_type.csv`](eval/results/kaggle-final/by_type.csv). `python eval/by_type.py` rebuilds that file and checks it against `metrics.csv`. SFT vs base and DPO vs base use `decision_corrected` in the saved judge files.
 
 | Question type | n | DPO vs SFT (DPO/SFT/tie) | SFT vs base (SFT/base/tie) | DPO vs base (DPO/base/tie) | ROUGE-L base | ROUGE-L SFT | ROUGE-L DPO |
 |---|---:|---|---|---|---:|---:|---:|
@@ -73,16 +101,11 @@ Win, loss and tie counts come from the saved judge files. The SFT vs base labels
 | All career guidance | 109 | 36 / 2 / 71 | 26 / 19 / 64 | 23 / 13 / 73 | 0.128 | 0.458 | 0.443 |
 | All | 201 | 73 / 8 / 120 | 46 / 45 / 110 | 48 / 27 / 126 | 0.131 | 0.446 | 0.429 |
 
-What stands out:
-
-- DPO beats SFT in every type except pay, where all 11 comparisons were ties, and performance, which has one question asked twice. Six of the 8 SFT wins over DPO are on HR policy prompts.
-- Against the base model the picture depends on the source. On career questions SFT wins 26 and loses 19. On HR policy questions SFT wins 20 and loses 26, and most of those base wins (22 of 26) are policy and compliance questions. DPO does better against base on both halves: 23 to 13 on career and 25 to 14 on HR policy.
-- ROUGE-L tells a different story from the judge. SFT and DPO score about three times the base ROUGE-L in every type, yet the judge calls SFT and base close to even. The base model keeps writing after its answer: 188 of its 201 outputs go on to make up more "Human:" and "Assistant:" turns, and they average 177 words against about 30 for the references. The judge saw that whole text.
-- On the 11 pay questions the judge never picked a winner between SFT or DPO and base, apart from one DPO win. These are also where SFT and DPO have their highest ROUGE-L (0.675 and 0.630).
+Outside pay (11 ties) and performance (2 ties on one question asked twice), DPO has more wins than SFT in every type. Six of the 8 SFT wins over DPO are on HR policy prompts. Against the base model the split depends on the source: on career questions SFT wins 26 and loses 19, and on HR policy questions SFT wins 20 and loses 26 (22 of those 26 base wins are policy and compliance). DPO vs base is 23–13 on career questions and 25–14 on HR policy questions. Pay is where SFT and DPO have their highest ROUGE-L (0.675 and 0.630). Against base, those 11 prompts are 11 ties for SFT and 1 DPO win with 10 ties.
 
 ## Failure examples
 
-All excerpts below are copied from `eval/results/kaggle-final/generations.jsonl`. Verdicts are from the saved judge files.
+Excerpts are copied from `eval/results/kaggle-final/generations.jsonl`. Verdicts are from the saved judge files.
 
 **1. DPO gets a fact wrong that SFT had right.** "Which programming languages are important for an SEM Specialist?" The reference says SEM specialists "do not need to be skilled in programming", though HTML, CSS and JavaScript can help. SFT answered "Programming languages are not typically required for an SEM Specialist." DPO answered "Important programming languages for an SEM Specialist include JavaScript, Python, and SQL." The base model gave the same list. DPO vs SFT: SFT wins.
 
@@ -98,19 +121,6 @@ All excerpts below are copied from `eval/results/kaggle-final/generations.jsonl`
 
 **7. Longer is not always more accurate, but the judge often rewards it.** DPO answers are longer than SFT answers on 149 of 201 prompts (32.4 vs 26.6 words on average). Where DPO beat SFT, DPO averaged 36.8 words and SFT 27.1. Some of the extra length is padding. On "What happens after I submit an anonymous report?" DPO added "You will be notified of the outcome only if required by law or if it does not compromise the confidentiality of the process." DPO beat SFT there.
 
-## What I'd do next
+## Limitations
 
-- Fix the judge comparison before reading much into the win rates. The judge picked the second answer 251 of 402 times for DPO vs SFT, 287 of 402 for SFT vs base and 295 of 402 for DPO vs base. Every tie in all three comparisons is an order flip. A stronger judge, or a small human-labelled sample, would show whether SFT vs base really is 46 to 45 with 110 ties.
-- Score the base model's first answer only, cut off at the next "Human:", as a check. Its answers run on in 188 of 201 cases, which makes the comparison with the short tuned answers uneven.
-- Check facts, not just preference. The tuned models gave HR emails from other companies (10 answers each), invented overtime rates and named the wrong approver, and the judge often still preferred them. A check that pulls out emails, numbers and names and compares them with the reference would catch these.
-- Improve the reward model. Its held-out pairwise accuracy is 0.612, and the preference pairs for DPO were built from its scores. That fits with DPO changing little from SFT: the two give the same text on 21 prompts, and ROUGE-L is slightly lower for DPO (0.429 vs 0.446).
-- Look at HR policy questions separately. That is where SFT loses to base more often than it wins (20 to 26), and where 6 of the 8 DPO losses to SFT are.
-- Stop SFT earlier or tune it less. Eval loss was lowest at step 100 (0.843) and rose to 1.057 by the end, so a checkpoint from around step 100 with fewer epochs is worth trying.
-- Report results on distinct questions as well. Dropping the 46 repeated syncora rows leaves 155 questions: DPO vs SFT 55 / 5 / 95, SFT vs base 36 / 32 / 87, DPO vs base 36 / 20 / 99.
-
-```bash
-pip install -r requirements.txt
-python -m src.data.make_splits
-```
-
-CPU checks are `ruff check src eval tests` and `pytest`. They do not download Mistral-7B.
+The judge favors the second answer: 251 of 402 orders on DPO vs SFT, 287 of 402 on SFT vs base, and 295 of 402 on DPO vs base. Every tie is the two orders disagreeing. SFT and DPO wrote the same text on 21 prompts, and the reward model’s held-out pairwise accuracy is 0.612, which lines up with reference metrics that slightly favor SFT. Counting each repeated policy question once, by dropping the 46 syncora rows, leaves 155 questions: DPO vs SFT 55 / 5 / 95, SFT vs base 36 / 32 / 87, DPO vs base 36 / 20 / 99. The tuned answers still invent emails, rates, and approvers. This is not a system to use for real HR or legal decisions.
